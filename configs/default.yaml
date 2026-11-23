@@ -1,24 +1,23 @@
+# Planned runtime settings. scripts/setup.py runs its own GPT-2 CPU smoke test.
 model:
-  name: "gpt2"                      # swap to "Qwen/Qwen2-0.5B" on GPU
-  dtype: "float32"                   # swap to "float16" on GPU
-  device: "cpu"                      # swap to "cuda" on GPU
+  name: "Qwen/Qwen3-1.7B"
+  dtype: "bfloat16"
+  device: "cuda"
 
 cache:
   block_size: 16                     # tokens per block
-  num_blocks: 256                    # total physical blocks
-  max_seq_len: 1024
+  num_blocks: null                   # set after profiling forward-pass headroom
+  max_seq_len: 4352                  # prompt plus output token limit
 
 scheduler:
-  max_batch_size: 8
-  max_waiting_queue: 64
-
-quantization:
-  enabled: false
-  method: "int8"                     # "int8" or "awq"
+  max_batch_size: 8                  # initial active-request cap
 
 benchmark:
-  num_requests: 100
-  input_lengths: [64, 128, 256, 512]
-  output_length: 128
-  concurrency_levels: [1, 2, 4, 8, 16]
-  
+  model: "Qwen/Qwen3-4B"
+  seed: 42
+  short_prompt_tokens: [128, 512]    # inclusive range
+  long_prompt_tokens: [2048, 4096]
+  output_tokens: [64, 256]
+  prefill_policies: [whole_prompt, decode_first_chunked]
+  chunk_sizes: [128, 256, 512]
+  shared_prefix_reuse: false

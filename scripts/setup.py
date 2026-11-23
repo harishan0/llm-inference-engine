@@ -1,8 +1,10 @@
+"""Run the GPT-2 CPU installation smoke test."""
+
 import torch
 from transformers import AutoTokenizer, AutoModelForCausalLM
 
-device = "cuda" if torch.cuda.is_available() else "cpu"
-dtype = torch.float16 if device == "cuda" else torch.float32
+device = "cpu"
+dtype = torch.float32
 model_name = "gpt2"
 
 print(f"Device: {device}")
