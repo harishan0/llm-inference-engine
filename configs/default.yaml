@@ -1,0 +1,24 @@
+model:
+  name: "gpt2"                      # swap to "Qwen/Qwen2-0.5B" on GPU
+  dtype: "float32"                   # swap to "float16" on GPU
+  device: "cpu"                      # swap to "cuda" on GPU
+
+cache:
+  block_size: 16                     # tokens per block
+  num_blocks: 256                    # total physical blocks
+  max_seq_len: 1024
+
+scheduler:
+  max_batch_size: 8
+  max_waiting_queue: 64
+
+quantization:
+  enabled: false
+  method: "int8"                     # "int8" or "awq"
+
+benchmark:
+  num_requests: 100
+  input_lengths: [64, 128, 256, 512]
+  output_length: 128
+  concurrency_levels: [1, 2, 4, 8, 16]
+  
