@@ -1,0 +1,66 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs}
+\usepackage{microtype}
+
+\title{Single-GPU LLM Inference\\[4pt]\large Benchmark Findings}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+We measured how prefill scheduling affects streaming in a PyTorch inference
+engine with a paged KV cache and continuous batching. All comparisons below
+used Qwen3-4B in BF16 on the same RTX PRO 6000 Blackwell Max-Q GPU. Each range
+spans two replays.
+
+\section*{A long prompt arrived during two short streams}
+
+A 3,174-token prompt arrived while requests with 455-token and 140-token
+prompts were streaming. With decode-first prefill in chunks of 512 tokens,
+the short streams saw smaller maximum pauses before the long request's
+first token. The long request took longer to produce its first token.
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Prefill policy & Longest short-stream pause & Long request TTFT \\
+\midrule
+Whole prompt & 201--214 ms & 142--211 ms \\
+512-token chunks & 143--162 ms & 695--996 ms \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section*{Mixed traffic favored whole prefill in the custom engine}
+
+At a target of 0.46 requests per second, whole prefill had the lowest mean
+per-run p95 short-stream token gap among whole prefill and chunk sizes of
+128, 256, and 512. At that load, vLLM also delivered smaller p95 token gaps
+and higher output throughput than the selected custom policy.
+
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Engine & Short gap p95 & Long TTFT p95 & Output tokens/s \\
+\midrule
+Custom, whole prefill & 75--76 ms & 177--229 ms & 53.2--53.4 \\
+vLLM 0.30.0 & 9.8--9.9 ms & 149--157 ms & 66.6 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+At medium load, contiguous and paged allocation gave similar short-stream
+gaps with continuous admission. Static batching raised long-request p95
+time to first token to 4.5--7.1 seconds.
+
+\section*{Scope}
+
+Each mixed replay had three long requests, so its long-request p95 is the
+slowest of those three. The highest target rate produced no waiting queue
+under continuous admission. The sweep describes the tested synthetic traffic.
+The companion \emph{Benchmark Method} describes the controls and timing
+definitions.
+
+\end{document}

@@ -1,0 +1,12 @@
+# Tested direct dependencies (Python 3.12); select the CPU/CUDA torch wheel separately.
+torch==2.15.0
+transformers==5.24.0
+accelerate==1.16.0
+tokenizers==0.23.3
+pyyaml==6.0.4
+tqdm==4.70.1
+numpy==2.5.5
+pytest==9.2.0
+pytest-benchmark==5.3.1
+matplotlib==3.11.2
+pandas==3.1.1

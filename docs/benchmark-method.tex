@@ -1,0 +1,54 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{microtype}
+
+\title{Single-GPU LLM Inference\\[4pt]\large Benchmark Method}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section*{Workloads and controls}
+
+The burst replay submits one long prompt after two short requests start
+streaming. Mixed replays use nine short and three long requests at each
+target arrival rate. Each policy replays the same prompt token IDs,
+output-token budgets, and scheduled arrival offsets for a given trace.
+Each reported configuration ran twice on the same full RTX PRO 6000
+Blackwell Max-Q GPU with Qwen3-4B, BF16, and greedy decoding.
+
+The custom and vLLM comparison uses a 4,352-token context limit, 768 KV
+blocks of 16 tokens each (1.69 GiB), and disables prefix reuse. The vLLM
+reference uses chunked prefill and compiled execution with CUDA graphs.
+The custom paged path gathers each request's valid cache history for
+PyTorch attention. The comparison measures each engine as a whole, so
+the performance differences cannot be attributed to prefill scheduling
+alone.
+
+\section*{Policies}
+
+Whole prefill processes an admitted prompt before the next batched decode.
+Decode-first chunking advances ready decode requests before processing one
+bounded prompt chunk. The mixed-traffic comparison selected the custom
+policy with the lowest mean of the two per-run p95 short-stream token
+gaps at medium load. Contiguous and paged continuous admission used the
+same attention path and cache budget. Static batching waited for the
+active cohort to finish before admitting the next one.
+
+\section*{Client timing}
+
+Both engines stream token IDs over the same local Unix-socket protocol.
+An independent client records the scheduled and actual submission times,
+each token's receipt time, and completion. Time to first token (TTFT)
+runs from scheduled arrival to receipt of the first token. Short-stream
+token gaps are differences between adjacent token receipt times. The burst
+metric takes the largest short-stream gap overlapping the interval from
+long-request submission to receipt of its first token.
+
+Each mixed replay contributed 1,228 short-stream gaps. Percentiles use the
+nearest-rank definition within each replay. Output throughput counts
+completed output tokens over the run, including the time needed to finish
+requests after the last arrival.
+
+\end{document}
