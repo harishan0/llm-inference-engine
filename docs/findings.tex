@@ -10,10 +10,62 @@
 \begin{document}
 \maketitle
 
+\section*{Streaming capacity under latency limits}
+
+On one NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, continuous
+batching sustained \textbf{2.267 requests/s} with Qwen3-4B in BF16. Fixed
+batching sustained \textbf{0.300 requests/s}. The ratio of the highest
+passing rates was \textbf{7.56$\times$}. Both continuous cache layouts
+reached the same rate.
+
+Each trial required at least 95\% of offered requests to receive their first
+token within 750 ms and have a p95 inter-token latency (ITL) of at most
+50 ms. The table shows the last passing and first failing loads, averaged
+over three held-out trials. Latencies are in milliseconds. The ITL column
+reports the p95 across requests of each request's p95 gap.
+
+\begin{center}
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+Policy & Offered/s & Tokens/s & TTFT p95 & ITL p95 & Met both \\
+\midrule
+Fixed & 0.300 & 34.9 & 596 & 15.4 & 97.7\% \\
+Fixed & 0.333 & 39.0 & 943 & 15.5 & 83.7\% \\
+\midrule
+Continuous, contiguous & 2.267 & 262.4 & 431 & 41.5 & 98.0\% \\
+Continuous, contiguous & 2.467 & 285.5 & 1,179 & 49.2 & 81.0\% \\
+Continuous, paged & 2.267 & 262.4 & 420 & 41.1 & 97.9\% \\
+Continuous, paged & 2.467 & 285.5 & 1,121 & 49.0 & 82.1\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Fixed cohorts held new arrivals behind long generations. Continuous
+admission let new requests start between decode steps. At 2.267 requests/s,
+98.4\%, 96.9\% and 98.4\% of paged requests met both targets. At 2.467,
+p95 admission wait reached 1,094 ms. Throughput kept pace but first-token
+latency exceeded the limit too often. All 18,840 validation requests
+completed, with sampled peak device use of 12.31 GiB.
+
+\paragraph{Cache pressure.}
+At 1.8 requests/s, the smallest passing pool on a 64-block grid was 576
+blocks (1.266 GiB) for paging and 640 (1.406 GiB) for contiguous allocation.
+Both minima passed on exactly 57 of 60 requests in one diagnostic trace.
+At 640 blocks both layouts used 11.18 GiB of device memory.
+
+\paragraph{Short outputs.}
+On a separate workload at 8 requests/s, continuous paging reduced p95
+time to first token from 586.5 to 159.6 ms but increased pooled p95 token
+gaps from 46.3 to 51.1 ms. Faster admission can interrupt active streams.
+
+\newpage
+\section*{Prefill scheduling and the vLLM reference}
+
 We measured how prefill scheduling affects streaming in a PyTorch inference
-engine with a paged KV cache and continuous batching. All comparisons below
+engine with a paged KV cache and continuous batching. The following tests
 used Qwen3-4B in BF16 on the same RTX PRO 6000 Blackwell Max-Q GPU. Each range
-spans two replays.
+on this page spans two replays.
 
 \section*{A long prompt arrived during two short streams}
 

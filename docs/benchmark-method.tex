@@ -9,7 +9,50 @@
 \begin{document}
 \maketitle
 
-\section*{Workloads and controls}
+\section*{Streaming capacity}
+
+We ran Qwen3-4B in BF16 on one NVIDIA RTX PRO 6000 Blackwell Max-Q
+Workstation Edition (97,887 MiB, 300 W power limit). The independent client
+sent evenly spaced arrivals over a local Unix socket regardless of prior
+completions. Each shuffled block of 20 requests had ten 256-token prompts
+with 64-token outputs, seven 1,024-token prompts with 128-token outputs
+and three 2,048-token prompts with 256-token outputs. Greedy decoding
+ignored EOS to maintain those budgets. Prefix sharing was disabled.
+
+\paragraph{Controls.}
+Development used seed 70. We tried fixed cohorts of four and eight with
+zero or 50 ms extra idle wait. The selected baseline admits up to eight
+queued requests as soon as the previous cohort drains. Continuous admission
+checks for vacancies between steps. All variants used the same attention
+path, CUDA graph replay for decode and whole prompts, eight active slots,
+2,304-token contexts and 1,152 blocks of 16 tokens (2.531 GiB).
+The 16 GiB device budget included the pool. We limited PyTorch to 14 GiB,
+recorded allocator peaks and sampled device memory about every 250 ms.
+Sampling may miss short spikes.
+
+\paragraph{Validation.}
+Seeds 81--83 used identical traces across variants at each load. We
+alternated run order on the same GPU. Each trial followed warmup and at
+least 12 seconds of lead-in with 300--333.4 seconds of measured arrivals.
+Throughput counts completions and tokens received within the window.
+Latency includes every scheduled request through drain. TTFT starts at
+client submission. ITL uses nearest-rank p95 of adjacent token receipt
+gaps within a request. Each message contained one token.
+
+A trial required at least 95\% joint latency attainment, under 1\% failures,
+delivered load within 1\%, completion rate at least 95\% of offered load and
+no more than one extra queued request on average in the second half.
+All three trials had to pass. Changing batch width can change BF16 greedy
+choices. Replaying the recorded schedule with contiguous KV and eager
+prefill reproduced all 10,112 tokens in a development check.
+
+\paragraph{Separate diagnostics.}
+The pool sweep used seed 71 at 1.8 requests/s. The short-output comparison
+used seeds 51--53, 64 arrivals with normalized exponential spacing, 12--24
+output tokens and pooled within-stream gaps. It used decode graphs only.
+
+\newpage
+\section*{Prefill and vLLM workloads}
 
 The burst replay submits one long prompt after two short requests start
 streaming. Mixed replays use nine short and three long requests at each
