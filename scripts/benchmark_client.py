@@ -64,7 +64,7 @@ async def replay(socket, trace):
 
 
 async def control(socket, operation, **kwargs):
-    reader, writer = await asyncio.open_unix_connection(socket, limit=16 * 1024**2)
+    reader, writer = await asyncio.open_unix_connection(socket, limit=512 * 1024**2)
     try:
         writer.write(line(dict(operation=operation, **kwargs)))
         await writer.drain()

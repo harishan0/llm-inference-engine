@@ -114,7 +114,7 @@ async def run(socket, base, name, trace, settings, repetition=1, profile=False):
     stop = asyncio.Event()
     monitor = asyncio.create_task(gpu_memory(samples, stop))
     try:
-        data = await asyncio.wait_for(replay(socket, tag_trace(trace, name)), 360)
+        data = await asyncio.wait_for(replay(socket, tag_trace(trace, name)), settings.get("timeout_s", 360))
     finally:
         stop.set()
         await monitor
@@ -134,6 +134,7 @@ async def run(socket, base, name, trace, settings, repetition=1, profile=False):
     summary.update(
         peak_gpu_used_bytes=max(s["memory_bytes"] for s in samples),
         peak_torch_allocated_bytes=stats.get("peak_allocated_bytes"),
+        peak_reserved_bytes=stats.get("peak_reserved_bytes"),
         peak_queue_depth=max((e["queue_depth"] for e in iterations), default=0),
         peak_live_kv_slots=max((e.get("live_kv_slots", 0) for e in iterations), default=0)
         if settings["engine"] == "custom" else None,

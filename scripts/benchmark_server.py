@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import os
 from collections import defaultdict
 from time import monotonic_ns
 
@@ -34,6 +35,8 @@ class CustomService:
         from transformers import AutoModelForCausalLM
 
         self.torch = torch
+        if cap := os.getenv("CAPACITY_ALLOC_GIB"):
+            torch.cuda.set_per_process_memory_fraction(int(cap) * 2**30 / torch.cuda.get_device_properties(0).total_memory)
         torch.manual_seed(args.seed)
         self.model = AutoModelForCausalLM.from_pretrained(
             args.model, revision=args.revision, local_files_only=True,
@@ -68,12 +71,18 @@ class CustomService:
             raise RuntimeError("configure requires a drained engine")
         self.engine = None
         pool_type = ContiguousPool if request["layout"] == "contiguous" else BlockPool
-        pool = pool_type(self.args.blocks, self.args.block_size)
+        pool = pool_type(request.get("pool_blocks", self.args.blocks), self.args.block_size)
         backend = PagedModel(self.model, pool)
         self.engine = ConcurrentEngine(
-            backend, self.args.context_limit, self.args.active_cap, [], self.record,
+            backend, self.args.context_limit, request.get("cap", self.args.active_cap), [], self.record,
             chunk_size=request["chunk_size"], static_cohorts=request["static_cohorts"],
         )
+        if request.get("graph"):
+            backend.capture_decode(self.engine.active_cap, self.args.context_limit)
+        if lengths := request.get("prefill_graphs"):
+            backend.capture_prefill(lengths)
+        self.trim_cache = request.get("trim_cache", False)
+        self.wait = request.get("wait_ms", 0) / 1000
         self.timing = CudaTimings(self.torch) if request.get("profile") else None
         if self.timing:
             forward = backend.forward
@@ -101,6 +110,8 @@ class CustomService:
             incoming = []
             if self.engine is None or not (self.engine.active or self.engine.queue):
                 incoming.append(await self.inbox.get())
+                if self.wait:
+                    await asyncio.sleep(self.wait)
             async with self.lock:
                 while not self.inbox.empty():
                     incoming.append(self.inbox.get_nowait())
@@ -118,10 +129,13 @@ class CustomService:
                     yield self.configure(request)
                 elif operation == "reset":
                     self.events.clear()
+                    if self.trim_cache:
+                        self.torch.cuda.empty_cache()
                     self.torch.cuda.reset_peak_memory_stats()
                     yield {}
                 elif operation == "stats":
                     yield dict(events=self.events.copy(), peak_allocated_bytes=self.torch.cuda.max_memory_allocated(),
+                               peak_reserved_bytes=self.torch.cuda.max_memory_reserved(),
                                timings_ms=self.timing.report() if self.timing else None)
             return
 

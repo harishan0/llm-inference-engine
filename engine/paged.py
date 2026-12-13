@@ -60,6 +60,8 @@ class ContiguousPool(BlockPool):
 
 class PagedModel:
     def __init__(self, model, pool):
+        self.decode_graphs = {}
+        self.prefill_graphs = {}
         self.model = model
         self.pool = pool
         cfg = model.config
@@ -71,23 +73,82 @@ class PagedModel:
     def forward(self, requests, ids):
         """Append equal-width inputs at each row's current length."""
         device = self.kv.device
-        tokens = torch.tensor(ids, device=device)
-        batch, width = tokens.shape
+        width = len(ids[0])
         starts = [r.length for r in requests]
         ends = [s + width for s in starts]
         tables = [self.pool.extend(r.key, end) for r, end in zip(requests, ends, strict=True)]
+        if width in self.prefill_graphs and starts == [0]:
+            graph, inputs, logits, _ = self.prefill_graphs[width]
+            inputs.copy_(torch.tensor([list(ids[0]) + tables[0]], device=device))
+            graph.replay()
+            return logits
+        if width == 1 and len(ids) in self.decode_graphs:
+            graph, inputs, logits = self.decode_graphs[len(ids)]
+            # Pad only the block table. Invalid history is clamped and masked.
+            rows = [list(token) + [start] + table + [0] * (inputs.size(1) - 2 - len(table))
+                    for token, start, table in zip(ids, starts, tables, strict=True)]
+            inputs.copy_(torch.tensor(rows, device=device))
+            graph.replay()
+            return logits
+        tokens = torch.tensor(ids, device=device)
         longest = max(ends)
         table_width = self.pool.blocks(longest)
         table = torch.tensor([t + [t[-1]] * (table_width - len(t)) for t in tables], device=device)
-        pos = torch.tensor(starts, device=device)[:, None] + torch.arange(width, device=device)
+        return self._compute(tokens, torch.tensor(starts, device=device)[:, None], table,
+                             longest, any(starts))
+
+    @torch.inference_mode()
+    def capture_decode(self, cap, context):
+        """ITL experiment. Capture once on an empty cache before serving."""
+        device = self.kv.device
+        stream = torch.cuda.Stream(device=device)
+        stream.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(stream):
+            for batch in range(1, cap + 1):
+                inputs = torch.zeros((batch, 2 + self.pool.blocks(context)), dtype=torch.long, device=device)
+                inputs[:, 2] = torch.arange(batch, device=device)
+                args = inputs[:, :1], inputs[:, 1:2], inputs[:, 2:], context, True
+                self._compute(*args)
+                graph = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(graph, stream=stream):
+                    logits = self._compute(*args)
+                self.decode_graphs[batch] = graph, inputs, logits
+        stream.synchronize()
+
+    @torch.inference_mode()
+    def capture_prefill(self, lengths):
+        """Capacity experiment. Capture exact whole prompts on an empty cache."""
+        device = self.kv.device
+        stream = torch.cuda.Stream(device=device)
+        stream.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(stream):
+            for width in lengths:
+                blocks = self.pool.blocks(width)
+                if blocks > self.pool.count:
+                    continue
+                inputs = torch.zeros((1, width + blocks), dtype=torch.long, device=device)
+                inputs[:, width:] = torch.arange(blocks, device=device)
+                starts = torch.zeros((1, 1), dtype=torch.long, device=device)
+                args = inputs[:, :width], starts, inputs[:, width:], width, False
+                self._compute(*args)
+                graph = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(graph, stream=stream):
+                    logits = self._compute(*args)
+                self.prefill_graphs[width] = graph, inputs, logits, starts
+        stream.synchronize()
+
+    def _compute(self, tokens, starts, table, longest, has_prefix):
+        device = tokens.device
+        batch, width = tokens.shape
+        pos = starts + torch.arange(width, device=device)
         size = self.pool.block_size
         dst = table.gather(1, pos // size)
         history = torch.arange(longest, device=device)[None]
-        lengths = torch.tensor(ends, device=device)[:, None]
+        lengths = starts + width
         valid = history < lengths
         if width == 1:
             mask = valid[:, None, None, :]
-        elif any(starts):
+        elif has_prefix:
             mask = (valid[:, None, :] & (history[:, None, :] <= pos[:, :, None]))[:, None]
         else:
             mask = None
